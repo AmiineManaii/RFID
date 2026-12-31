@@ -34,8 +34,8 @@ PAUSE_BIP_MS = 120          # Pause entre deux bips courts
 DELAI_ATTENTE_CARTE_MS = 10000  # Delai max pour passer la carte apres appui (10 s)
 
 # --- Reglages Wi-Fi (2.4 GHz) ---
-WIFI_SSID = "TUNISIETELECOM-2.4G-K8pN"            # Nom de votre Wi-Fi
-WIFI_PASSWORD = "EkUuvf6F"    # Mot de passe du Wi-Fi
+WIFI_SSID = ""            # Nom de votre Wi-Fi
+WIFI_PASSWORD = ""    # Mot de passe du Wi-Fi
 
 # --- Reglages MQTT (HiveMQ gratuit, sans installer Mosquitto) ---
 MQTT_BROKER = "broker.hivemq.com"
