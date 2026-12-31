@@ -1,0 +1,5 @@
+# Fichiers secrets et temporaires a ne pas partager (ex: sur GitHub)
+.env
+backend/.env
+__pycache__/
+*.pyc
