@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 class ApiService {
   // Pour emulateur Android : http://10.0.2.2:8000
   // Pour vrai telephone sur le meme Wi-Fi : http://IP_DE_VOTRE_PC:8000
-  static String baseUrl = 'http://192.168.1.15:8000';
+  static String baseUrl = 'http://192.168.100.2:8000';
 
   static const Duration _timeout = Duration(seconds: 6);
 
@@ -129,9 +129,53 @@ class ApiService {
     }
   }
 
+  // --- Parametres (MongoDB) ---
+  static Future<Map<String, dynamic>> getSettings() async {
+    final res = await http.get(_uri('/settings')).timeout(_timeout);
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    }
+    throw Exception('Erreur chargement parametres (${res.statusCode})');
+  }
+
+  static Future<Map<String, dynamic>> updateSettings({
+    bool? pushNotifications,
+    bool? darkMode,
+    bool? alertRefusedAttempts,
+    bool? buzzerActive,
+    int? doorOpenDuration,
+  }) async {
+    final body = <String, dynamic>{};
+    if (pushNotifications != null) body['push_notifications'] = pushNotifications;
+    if (darkMode != null) body['dark_mode'] = darkMode;
+    if (alertRefusedAttempts != null) {
+      body['alert_refused_attempts'] = alertRefusedAttempts;
+    }
+    if (buzzerActive != null) body['buzzer_active'] = buzzerActive;
+    if (doorOpenDuration != null) body['door_open_duration'] = doorOpenDuration;
+
+    final res = await http
+        .put(
+          _uri('/settings'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(_timeout);
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as Map<String, dynamic>;
+    }
+    throw Exception('Erreur mise a jour parametres (${res.statusCode})');
+  }
+
   // --- Commande Porte (MQTT via FastAPI) ---
-  static Future<void> commanderPorte(String action) async {
-    final res = await http.post(_uri('/porte/$action')).timeout(_timeout);
+  static Future<void> commanderPorte(String action, {String? uid}) async {
+    final query = (uid != null && uid.isNotEmpty)
+        ? '?uid=${Uri.encodeQueryComponent(uid)}'
+        : '';
+    final res = await http.post(_uri('/porte/$action$query')).timeout(_timeout);
+    if (res.statusCode == 403) {
+      throw Exception('Badge inconnu ou bloque : ouverture refusee');
+    }
     if (res.statusCode != 200) {
       throw Exception('Erreur commande porte (${res.statusCode})');
     }

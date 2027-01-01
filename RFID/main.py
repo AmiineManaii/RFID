@@ -106,6 +106,19 @@ def main():
             dernier_status_ms = maintenant
             reseau.envoyer_status()
 
+        # Verification des commandes a distance depuis l'application Flutter (ouvrir / fermer)
+        cmd = reseau.lire_commande()
+        if cmd == "ouvrir":
+            print("\n--- Commande Flutter : OUVRIR LA PORTE ---")
+            hw.led_rouge.value(0)
+            hw.led_verte.value(1)
+            hw.bip(config.FREQ_BIP_ACCEPTE, config.BIP_LONG_MS)
+            hw.placer_servo(config.SERVO_ANGLE_OUVERT)
+        elif cmd == "fermer":
+            print("\n--- Commande Flutter : FERMER LA PORTE ---")
+            hw.placer_servo(config.SERVO_ANGLE_FERME)
+            hw.eteindre_leds()
+
         # Verification du clic sur le bouton poussoir
         if hw.bouton_appuye():
             print("\n--- Bouton appuye ! ---")

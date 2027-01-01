@@ -25,6 +25,7 @@ class ReseauMQTT:
         self.mqtt_ok = False
         self._reponse = None
         self._uid_attendu = None
+        self._commande = None
 
         # Identifiant unique pour eviter tout conflit sur broker.hivemq.com
         id_puce = ubinascii.hexlify(machine.unique_id()).decode()
@@ -78,13 +79,34 @@ class ReseauMQTT:
         return False
 
     def _sur_message(self, topic, msg):
-        """Appele automatiquement quand le backend repond sur TOPIC_REPONSE."""
+        """Appele automatiquement quand le backend publie sur TOPIC_REPONSE ou TOPIC_COMMANDE."""
         try:
+            topic_str = topic.decode("utf-8") if isinstance(topic, bytes) else str(topic)
             data = json.loads(msg.decode("utf-8"))
-            if data.get("uid") == self._uid_attendu:
+            if topic_str == config.TOPIC_COMMANDE:
+                action = str(data.get("action", "")).lower()
+                if action in ("ouvrir", "fermer"):
+                    self._commande = action
+            elif data.get("uid") == self._uid_attendu:
                 self._reponse = data
         except Exception as e:
             print("Message MQTT invalide :", e)
+
+    def lire_commande(self):
+        """Verifie si une commande 'ouvrir' ou 'fermer' a ete recue depuis Flutter."""
+        if not self.mqtt_ok or self.client is None:
+            return None
+        try:
+            self.client.check_msg()
+        except Exception as e:
+            print("Erreur lecture commande MQTT ->", e)
+            self.mqtt_ok = False
+            return None
+        if self._commande is not None:
+            cmd = self._commande
+            self._commande = None
+            return cmd
+        return None
 
     def connecter_mqtt(self):
         """Connecte l'ESP32 au broker HiveMQ et configure le Last Will (LWT)."""
@@ -115,6 +137,7 @@ class ReseauMQTT:
             self.client.set_callback(self._sur_message)
             self.client.connect()
             self.client.subscribe(config.TOPIC_REPONSE)
+            self.client.subscribe(config.TOPIC_COMMANDE)
             self.mqtt_ok = True
             print("MQTT : CONNECTE a", config.MQTT_BROKER)
             return True

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'login_screen.dart';
+import 'services/notification_service.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await NotificationService.init();
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -48,25 +51,48 @@ Route<T> createSmoothRoute<T>(Widget page) {
   );
 }
 
+final ValueNotifier<ThemeMode> themeModeNotifier =
+    ValueNotifier<ThemeMode>(ThemeMode.light);
+
 class LabGuardApp extends StatelessWidget {
   const LabGuardApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'LabGuard Administration',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: AppColors.lightGrayBg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.darkBlue,
-          primary: AppColors.darkBlue,
-          secondary: AppColors.tealAccent,
-        ),
-        fontFamily: 'Roboto',
-      ),
-      home: const LoginScreen(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeModeNotifier,
+      builder: (context, mode, _) {
+        return MaterialApp(
+          title: 'LabGuard Administration',
+          debugShowCheckedModeBanner: false,
+          themeMode: mode,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.light,
+            scaffoldBackgroundColor: AppColors.lightGrayBg,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: AppColors.darkBlue,
+              primary: AppColors.darkBlue,
+              secondary: AppColors.tealAccent,
+              brightness: Brightness.light,
+            ),
+            fontFamily: 'Roboto',
+          ),
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            scaffoldBackgroundColor: const Color(0xFF0F172A),
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: AppColors.tealAccent,
+              primary: AppColors.tealAccent,
+              secondary: AppColors.tealAccent,
+              brightness: Brightness.dark,
+            ),
+            fontFamily: 'Roboto',
+          ),
+          home: const LoginScreen(),
+        );
+      },
     );
   }
 }

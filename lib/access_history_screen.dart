@@ -48,80 +48,14 @@ class _AccessHistoryScreenState extends State<AccessHistoryScreen>
     with TickerProviderStateMixin {
   final GlobalKey<AnimatedListState> _listKey = GlobalKey<AnimatedListState>();
 
-  int _acceptedCount = 12;
-  int _refusedCount = 2;
+  int _acceptedCount = 0;
+  int _refusedCount = 0;
   String _selectedFilter = 'Tous';
 
   late final AnimationController _pulseController;
   late final AnimationController _headerEntranceController;
 
-  final List<AccessEvent> _events = [
-    const AccessEvent(
-      id: '1',
-      badgeName: 'Badge de Farah',
-      role: 'Chercheuse IoT',
-      dateTime: "Aujourd'hui, 14:32",
-      timeOnly: '14:32',
-      status: AccessStatus.accepted,
-      rfidUid: 'A1:B2:C3:D4',
-      readerLocation: 'Porte Principale',
-      labZone: 'Laboratoire A - Systèmes IoT',
-      latitude: 36.8065,
-      longitude: 10.1815,
-    ),
-    const AccessEvent(
-      id: '2',
-      badgeName: 'Badge Visiteur #04',
-      role: 'Accès temporaire expiré',
-      dateTime: "Aujourd'hui, 14:15",
-      timeOnly: '14:15',
-      status: AccessStatus.refused,
-      rfidUid: 'FF:12:09:4E',
-      readerLocation: 'Sas de Sécurité',
-      labZone: 'Laboratoire B - Salle Serveurs',
-      latitude: 36.8069,
-      longitude: 10.1818,
-    ),
-    const AccessEvent(
-      id: '3',
-      badgeName: 'Badge de Youssef',
-      role: 'Ingénieur Embarqué',
-      dateTime: "Aujourd'hui, 13:48",
-      timeOnly: '13:48',
-      status: AccessStatus.accepted,
-      rfidUid: '7B:3D:88:10',
-      readerLocation: 'Porte Latérale Ouest',
-      labZone: 'Laboratoire A - Systèmes IoT',
-      latitude: 36.8063,
-      longitude: 10.1812,
-    ),
-    const AccessEvent(
-      id: '4',
-      badgeName: 'Badge Inconnu (7E:9A)',
-      role: 'Carte non enregistrée',
-      dateTime: "Aujourd'hui, 11:20",
-      timeOnly: '11:20',
-      status: AccessStatus.refused,
-      rfidUid: '7E:9A:41:B3',
-      readerLocation: 'Porte Blindée',
-      labZone: 'Laboratoire C - Haute Tension',
-      latitude: 36.8072,
-      longitude: 10.1822,
-    ),
-    const AccessEvent(
-      id: '5',
-      badgeName: 'Badge de Amira',
-      role: 'Responsable Sécurité',
-      dateTime: "Aujourd'hui, 09:05",
-      timeOnly: '09:05',
-      status: AccessStatus.accepted,
-      rfidUid: '3C:61:D2:55',
-      readerLocation: 'Porte Principale',
-      labZone: 'Laboratoire A - Systèmes IoT',
-      latitude: 36.8065,
-      longitude: 10.1815,
-    ),
-  ];
+  final List<AccessEvent> _events = [];
 
   final List<AccessEvent> _simulatedPool = [
     const AccessEvent(
@@ -600,49 +534,41 @@ class _AccessHistoryScreenState extends State<AccessHistoryScreen>
 
           // Logs List rendered as cards
           Expanded(
-            child: _selectedFilter == 'Tous'
-                ? AnimatedList(
-                    key: _listKey,
-                    initialItemCount: _events.length,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
-                            .copyWith(bottom: 88),
-                    itemBuilder: (context, index, animation) {
-                      final event = _events[index];
-                      return SizeTransition(
-                        sizeFactor: CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutCubic,
-                        ),
-                        child: FadeTransition(
-                          opacity: animation,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _AccessLogCard(
-                              event: event,
-                              onTap: () => _showEventDetails(event),
+            child: RefreshIndicator(
+              onRefresh: _loadHistorique,
+              color: AppColors.tealAccent,
+              child: _filteredEvents.isEmpty
+                  ? ListView(
+                      padding: const EdgeInsets.only(top: 80),
+                      children: const [
+                        Center(
+                          child: Text(
+                            'Aucun historique pour le moment',
+                            style: TextStyle(
+                              color: AppColors.slateText,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                      );
-                    },
-                  )
-                : ListView.builder(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
-                            .copyWith(bottom: 88),
-                    itemCount: _filteredEvents.length,
-                    itemBuilder: (context, index) {
-                      final event = _filteredEvents[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _AccessLogCard(
-                          event: event,
-                          onTap: () => _showEventDetails(event),
-                        ),
-                      );
-                    },
-                  ),
+                      ],
+                    )
+                  : ListView.builder(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
+                              .copyWith(bottom: 88),
+                      itemCount: _filteredEvents.length,
+                      itemBuilder: (context, index) {
+                        final event = _filteredEvents[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _AccessLogCard(
+                            event: event,
+                            onTap: () => _showEventDetails(event),
+                          ),
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
       ),

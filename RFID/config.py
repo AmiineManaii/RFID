@@ -34,8 +34,8 @@ PAUSE_BIP_MS = 120          # Pause entre deux bips courts
 DELAI_ATTENTE_CARTE_MS = 10000  # Delai max pour passer la carte apres appui (10 s)
 
 # --- Reglages Wi-Fi (2.4 GHz) ---
-WIFI_SSID = ""            # Nom de votre Wi-Fi
-WIFI_PASSWORD = ""    # Mot de passe du Wi-Fi
+WIFI_SSID = "VOTRE_NOM_WIFI"            # Nom de votre Wi-Fi
+WIFI_PASSWORD = "VOTRE_MOT_DE_PASSE_WIFI"  # Mot de passe du Wi-Fi
 
 # --- Reglages MQTT (HiveMQ gratuit, sans installer Mosquitto) ---
 MQTT_BROKER = "broker.hivemq.com"
@@ -44,6 +44,7 @@ MQTT_PREFIX = "amine_rfid_iot"          # Meme valeur que dans backend/.env
 TOPIC_DEMANDE = MQTT_PREFIX + "/demande"
 TOPIC_REPONSE = MQTT_PREFIX + "/reponse"
 TOPIC_STATUS = MQTT_PREFIX + "/status"
+TOPIC_COMMANDE = MQTT_PREFIX + "/commande"
 
 APPAREIL_NOM = "ESP32_RFID"             # Nom envoye dans MongoDB
 INTERVALLE_STATUS_MS = 60000            # Envoi du status chaque 1 minute (60 000 ms)

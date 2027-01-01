@@ -142,3 +142,97 @@ class MFRC522:
 
         # Retourne l'UID lisible, ex: "A1 B2 C3 D4"
         return " ".join("{:02X}".format(b) for b in reponse[:4])
+    
+    
+    def calcul_crc(self, donnees):
+        self._ecrire_reg(0x01, 0x00)
+        self._ecrire_reg(0x05, 0x04)
+        self._ecrire_reg(0x0A, 0x80)
+
+        for b in donnees:
+            self._ecrire_reg(0x09, b)
+
+        self._ecrire_reg(0x01, 0x03)
+
+        debut = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), debut) < 100:
+            if self._lire_reg(0x05) & 0x04:
+                crc = [
+                    self._lire_reg(0x22),
+                    self._lire_reg(0x21)
+                ]
+                self._ecrire_reg(0x01, 0x00)
+                return crc
+
+        self._ecrire_reg(0x01, 0x00)
+        return None
+
+    def selectionner_badge(self, uid):
+        bcc = uid[0] ^ uid[1] ^ uid[2] ^ uid[3]
+        commande = [0x93, 0x70] + list(uid) + [bcc]
+        crc = self.calcul_crc(commande)
+
+        if crc is None:
+            return None
+
+        reponse = self._echange(commande + crc, 0)
+
+        if reponse and len(reponse) >= 3:
+            return reponse[0]
+
+        return None
+
+    def authentifier(self, bloc, uid, cle=None):
+        if cle is None:
+            cle = [0xFF] * 6
+
+        donnees = [0x60, bloc] + list(cle) + list(uid)
+
+        self._ecrire_reg(0x01, 0x00)
+        self._ecrire_reg(0x04, 0x7F)
+        self._ecrire_reg(0x0A, 0x80)
+
+        for b in donnees:
+            self._ecrire_reg(0x09, b)
+
+        self._ecrire_reg(0x01, 0x0E)
+
+        debut = time.ticks_ms()
+
+        while time.ticks_diff(time.ticks_ms(), debut) < 100:
+            irq = self._lire_reg(0x04)
+
+            if irq & 0x10:
+                break
+
+            if irq & 0x01:
+                return False
+        else:
+            return False
+
+        return bool(self._lire_reg(0x08) & 0x08)
+
+    def lire_bloc(self, bloc):
+        commande = [0x30, bloc]
+        crc = self.calcul_crc(commande)
+
+        if crc is None:
+            return None
+
+        reponse = self._echange(commande + crc, 0)
+
+        if reponse is None or len(reponse) != 18:
+            return None
+
+        crc_attendu = self.calcul_crc(reponse[:16])
+
+        if crc_attendu != reponse[16:18]:
+            return None
+
+        return reponse[:16]
+
+    def arreter_authentification(self):
+        self._ecrire_reg(
+            0x08,
+            self._lire_reg(0x08) & 0xF7
+        )

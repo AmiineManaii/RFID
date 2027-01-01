@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'main.dart';
 import 'services/api_service.dart';
+import 'services/notification_service.dart';
 
 class SentAlert {
   final String id;
@@ -37,53 +38,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   double _doorOpenDuration = 5.0; // Seconds: 1s to 30s
   int _maxRefusedBeforeAlert = 3;
 
-  // ESP32 Telemetry Simulation state
-  bool _isEspConnected = true;
-  String _espIp = '192.168.1.105';
-  int _espRssi = -58; // dBm WiFi Signal
-  String _espFirmware = 'v2.4.1-rc522';
-  int _espUptimeHours = 48;
+  // ESP32 Telemetry (charge depuis le backend)
+  bool _isEspConnected = false;
+  String _espIp = '-';
+  int _espRssi = 0;
+  String _espFirmware = 'MicroPython';
+  int _espUptimeHours = 0;
   bool _isRebootingEsp = false;
 
-  // List of Sent Alerts
-  final List<SentAlert> _sentAlerts = [
-    const SentAlert(
-      id: 'alt-1',
-      title: 'Alerte Intrusion : 3 Tentatives Refusées',
-      description:
-          'Carte inconnue scannée à plusieurs reprises au Sas de Sécurité Labo B.',
-      time: 'Il y a 12 min',
-      severity: 'critical',
-      rfidUid: 'FF:12:09:4E',
-    ),
-    const SentAlert(
-      id: 'alt-2',
-      title: 'Avertissement : Porte restée ouverte trop longtemps',
-      description:
-          'La gâche électrique est restée déverrouillée au-delà de 15 secondes.',
-      time: 'Aujourd\'hui, 11:40',
-      severity: 'warning',
-      rfidUid: 'Gâche Relais Pin D4',
-    ),
-    const SentAlert(
-      id: 'alt-3',
-      title: 'Scan Hors Plage Horaire',
-      description:
-          'Badge de Selmi Farah scanné en dehors des créneaux planifiés.',
-      time: 'Hier, 22:15',
-      severity: 'warning',
-      rfidUid: 'A1:B2:C3:D4',
-    ),
-    const SentAlert(
-      id: 'alt-4',
-      title: 'ESP32 Connecté avec succès',
-      description:
-          'Module ESP32 authentifié sur le réseau WiFi LabGuard-Secure-IoT.',
-      time: 'Il y a 2 jours',
-      severity: 'info',
-      rfidUid: 'ESP32-MAC: 48:E7:29:BF',
-    ),
-  ];
+  // List of Sent Alerts (charge depuis MongoDB)
+  final List<SentAlert> _sentAlerts = [];
 
   @override
   void initState() {
@@ -95,11 +59,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final status = await ApiService.getEsp32Status();
       final alertRows = await ApiService.getAlertes();
+      final settings = await ApiService.getSettings();
       if (!mounted) return;
+      final dark = settings['dark_mode'] == true;
+      final push = settings['push_notifications'] != false;
+      themeModeNotifier.value = dark ? ThemeMode.dark : ThemeMode.light;
+      NotificationService.enabled = push;
+
       setState(() {
         _isEspConnected = status['connecte'] == true;
         final ip = (status['ip'] ?? '').toString();
         if (ip.isNotEmpty) _espIp = ip;
+        _pushNotifications = push;
+        _darkMode = dark;
+        _alertRefusedAttempts = settings['alert_refused_attempts'] != false;
+        _buzzerActive = settings['buzzer_active'] != false;
+        final dur = settings['door_open_duration'];
+        if (dur is num) _doorOpenDuration = dur.toDouble().clamp(2.0, 20.0);
         _sentAlerts
           ..clear()
           ..addAll(alertRows.map((a) => SentAlert(
@@ -116,6 +92,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _isEspConnected = false;
       });
+    }
+  }
+
+  Future<void> _saveSetting({
+    bool? pushNotifications,
+    bool? darkMode,
+    bool? alertRefusedAttempts,
+    bool? buzzerActive,
+    int? doorOpenDuration,
+  }) async {
+    try {
+      await ApiService.updateSettings(
+        pushNotifications: pushNotifications,
+        darkMode: darkMode,
+        alertRefusedAttempts: alertRefusedAttempts,
+        buzzerActive: buzzerActive,
+        doorOpenDuration: doorOpenDuration,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      NotificationService.showLocalAlert(
+        context,
+        title: 'Synchronisation impossible',
+        body: 'Parametre applique localement (backend non joignable).',
+        isCritical: false,
+      );
     }
   }
 
@@ -164,8 +166,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       createSmoothRoute(
         SentAlertsScreen(
           alerts: _sentAlerts,
-          onClearAll: () {
+          onClearAll: () async {
             setState(() => _sentAlerts.clear());
+            try {
+              await ApiService.clearAlertes();
+            } catch (_) {
+              if (!mounted) return;
+              NotificationService.showLocalAlert(
+                context,
+                title: 'Erreur',
+                body: 'Impossible de supprimer les alertes sur le backend.',
+                isCritical: true,
+              );
+            }
           },
         ),
       ),
@@ -174,24 +187,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final surfaceColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final titleColor = isDark ? Colors.white : AppColors.darkBlue;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: surfaceColor,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded,
-              color: AppColors.darkBlue, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new_rounded,
+              color: titleColor, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text(
+        title: Text(
           'Paramètres du Système',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: AppColors.darkBlue,
+            color: titleColor,
             letterSpacing: -0.3,
           ),
         ),
@@ -435,44 +453,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // Action Button
-          SizedBox(
-            width: double.infinity,
-            height: 42,
-            child: OutlinedButton.icon(
-              onPressed: _isRebootingEsp ? null : _rebootEsp32,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: BorderSide(
-                    color: AppColors.tealAccent.withValues(alpha: 0.6)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              icon: _isRebootingEsp
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.restart_alt_rounded,
-                      size: 18, color: AppColors.tealAccent),
-              label: Text(
-                _isRebootingEsp
-                    ? 'Redémarrage en cours...'
-                    : 'Redémarrer le microcontrôleur ESP32',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -593,6 +573,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (val) {
                 setState(() => _doorOpenDuration = val);
               },
+              onChangeEnd: (val) {
+                _saveSetting(doorOpenDuration: val.toInt());
+              },
             ),
           ),
           Row(
@@ -656,6 +639,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             onChanged: (val) {
               setState(() => _pushNotifications = val);
+              NotificationService.enabled = val;
+              _saveSetting(pushNotifications: val);
+              if (val) {
+                NotificationService.showLocalAlert(
+                  context,
+                  title: 'Notifications locales activees',
+                  body: 'Vous recevrez les alertes de securite ici.',
+                  isCritical: false,
+                );
+              }
             },
           ),
           const Divider(height: 1, indent: 64, color: Color(0xFFF1F5F9)),
@@ -687,6 +680,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             onChanged: (val) {
               setState(() => _buzzerActive = val);
+              _saveSetting(buzzerActive: val);
             },
           ),
           const Divider(height: 1, indent: 64, color: Color(0xFFF1F5F9)),
@@ -719,6 +713,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             onChanged: (val) {
               setState(() => _alertRefusedAttempts = val);
+              _saveSetting(alertRefusedAttempts: val);
             },
           ),
         ],
@@ -727,22 +722,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildAppPreferencesCard() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: Colors.white,
+      color: isDark ? const Color(0xFF1E293B) : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: AppColors.borderGray),
+        side: BorderSide(
+          color: isDark ? const Color(0xFF334155) : AppColors.borderGray,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: SwitchListTile(
         value: _darkMode,
         activeColor: AppColors.tealAccent,
-        title: const Text(
+        title: Text(
           'Mode Sombre (Dark Mode)',
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w700,
-            color: AppColors.darkBlue,
+            color: isDark ? Colors.white : AppColors.darkBlue,
           ),
         ),
         subtitle: const Text(
@@ -760,14 +758,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         onChanged: (val) {
           setState(() => _darkMode = val);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(val
-                  ? 'Mode sombre activé (simulation)'
-                  : 'Mode clair activé'),
-              duration: const Duration(seconds: 1),
-            ),
-          );
+          themeModeNotifier.value = val ? ThemeMode.dark : ThemeMode.light;
+          _saveSetting(darkMode: val);
         },
       ),
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'access_history_screen.dart';
 import 'badge_management_screen.dart';
 import 'settings_screen.dart';
 import 'services/api_service.dart';
+import 'services/notification_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -19,6 +21,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   // Door state
   bool _isDoorOpen = false;
   bool _isOperating = false;
+  Timer? _autoCloseTimer;
+  Timer? _alertPollTimer;
+  String? _lastAlertId;
 
   // Selected Active RFID Badge
   int _selectedBadgeIndex = 0;
@@ -98,10 +103,88 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 2600),
     )..repeat(reverse: true);
+
+    _loadRealBadges();
+    _startAlertPolling();
+  }
+
+  void _startAlertPolling() {
+    _alertPollTimer?.cancel();
+    _alertPollTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      try {
+        final alerts = await ApiService.getAlertes(limit: 1);
+        if (!mounted || alerts.isEmpty) return;
+        final latest = alerts.first;
+        final id = (latest['id'] ?? '').toString();
+        if (id.isEmpty) return;
+        if (_lastAlertId == null) {
+          // Premier chargement : memorise l'ID sans notifier les anciennes alertes
+          _lastAlertId = id;
+        } else if (id != _lastAlertId) {
+          _lastAlertId = id;
+          NotificationService.showLocalAlert(
+            context,
+            title: (latest['titre'] ?? 'Alerte de securite').toString(),
+            body: (latest['description'] ?? '').toString(),
+            isCritical: (latest['severity'] ?? 'critical') == 'critical',
+          );
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _loadRealBadges() async {
+    try {
+      final rows = await ApiService.getBadges();
+      if (!mounted || rows.isEmpty) return;
+
+      final gradients = [
+        [const Color(0xFF0F2537), const Color(0xFF1E3A8A)],
+        [const Color(0xFF134E4A), const Color(0xFF0F766E)],
+        [const Color(0xFF312E81), const Color(0xFF4338CA)],
+      ];
+      final accents = [
+        AppColors.tealAccent,
+        const Color(0xFF2DD4BF),
+        const Color(0xFF818CF8),
+      ];
+
+      final mapped = rows.asMap().entries.map((entry) {
+        final i = entry.key;
+        final b = entry.value;
+        final prenom = (b['prenom'] ?? '').toString().trim();
+        final nom = (b['nom'] ?? 'Carte inconnue').toString().trim();
+        final fullName = '$prenom $nom'.trim();
+        final autorise = b['autorise'] == true;
+        return <String, dynamic>{
+          'name': fullName.isEmpty ? 'Carte inconnue' : fullName,
+          'role': (b['role'] ?? 'Membre').toString(),
+          'uid': (b['uid'] ?? '').toString(),
+          'cardId': (b['id'] ?? '').toString(),
+          'status': autorise ? 'Actif' : 'Bloque',
+          'department': (b['departement'] ?? '').toString(),
+          'gradient': gradients[i % gradients.length],
+          'accent': accents[i % accents.length],
+        };
+      }).toList();
+
+      setState(() {
+        _userBadges
+          ..clear()
+          ..addAll(mapped);
+        if (_selectedBadgeIndex >= _userBadges.length) {
+          _selectedBadgeIndex = 0;
+        }
+      });
+    } catch (_) {
+      // Backend hors-ligne : affiche une erreur discrete au besoin
+    }
   }
 
   @override
   void dispose() {
+    _autoCloseTimer?.cancel();
+    _alertPollTimer?.cancel();
     _doorAnimationController.dispose();
     _rfidPulseController.dispose();
     _cardTiltController.dispose();
@@ -114,33 +197,85 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     setState(() => _isOperating = true);
     HapticFeedback.heavyImpact();
 
-    if (_isDoorOpen) {
-      // Close door
-      ApiService.commanderPorte('fermer').catchError((_) {});
-      await _doorAnimationController.reverse();
-      if (!mounted) return;
-      setState(() {
-        _isDoorOpen = false;
-        _isOperating = false;
-      });
-      _showSnack(
-        'Porte sécurisée et verrouillée avec succès',
-        AppColors.darkBlue,
-        Icons.lock_rounded,
+    final action = _isDoorOpen ? 'fermer' : 'ouvrir';
+    final activeBadge = _userBadges.isNotEmpty
+        ? _userBadges[_selectedBadgeIndex]
+        : null;
+    final activeUid = activeBadge?['uid']?.toString();
+    final isBlocked = activeBadge != null &&
+        activeBadge['status']?.toString().toLowerCase() != 'actif';
+
+    if (action == 'ouvrir' && isBlocked) {
+      setState(() => _isOperating = false);
+      NotificationService.showLocalAlert(
+        context,
+        title: 'Ouverture refusee',
+        body: 'Le badge ${activeUid ?? ''} est bloque ou inconnu.',
+        isCritical: true,
       );
-    } else {
-      // Open door
-      ApiService.commanderPorte('ouvrir').catchError((_) {});
-      await _doorAnimationController.forward();
+      return;
+    }
+
+    try {
+      await ApiService.commanderPorte(action, uid: activeUid);
       if (!mounted) return;
-      setState(() {
-        _isDoorOpen = true;
-        _isOperating = false;
-      });
+      if (_isDoorOpen) {
+        _autoCloseTimer?.cancel();
+        await _doorAnimationController.reverse();
+        if (!mounted) return;
+        setState(() {
+          _isDoorOpen = false;
+          _isOperating = false;
+        });
+        _showSnack(
+          'Commande envoyee : porte fermee sur ESP32',
+          AppColors.darkBlue,
+          Icons.lock_rounded,
+        );
+      } else {
+        int durationSec = 5;
+        try {
+          final settings = await ApiService.getSettings();
+          final d = settings['door_open_duration'];
+          if (d is num && d > 0) durationSec = d.toInt();
+        } catch (_) {}
+
+        await _doorAnimationController.forward();
+        if (!mounted) return;
+        setState(() {
+          _isDoorOpen = true;
+          _isOperating = false;
+        });
+        _showSnack(
+          'Porte ouverte — fermeture auto dans ${durationSec}s',
+          AppColors.successGreen,
+          Icons.lock_open_rounded,
+        );
+
+        _autoCloseTimer?.cancel();
+        _autoCloseTimer = Timer(Duration(seconds: durationSec), () async {
+          if (!mounted || !_isDoorOpen) return;
+          try {
+            await ApiService.commanderPorte('fermer');
+          } catch (_) {}
+          if (!mounted) return;
+          await _doorAnimationController.reverse();
+          if (!mounted) return;
+          setState(() => _isDoorOpen = false);
+          _showSnack(
+            'Porte refermee automatiquement (${durationSec}s)',
+            AppColors.darkBlue,
+            Icons.lock_rounded,
+          );
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isOperating = false);
       _showSnack(
-        'Accès autorisé : Porte ouverte',
-        AppColors.successGreen,
-        Icons.lock_open_rounded,
+        'Backend inaccessible (${ApiService.baseUrl}). Verifiez le Wi-Fi et le serveur.',
+        AppColors.errorRed,
+        Icons.wifi_off_rounded,
       );
     }
   }

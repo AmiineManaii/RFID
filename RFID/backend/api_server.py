@@ -57,6 +57,16 @@ col_badges = db["badges"]
 col_historique = db["historique"]
 col_status = db["esp32_status"]
 col_alertes = db["alertes"]
+col_settings = db["settings"]
+
+DEFAULT_SETTINGS = {
+    "_id": "global",
+    "push_notifications": True,
+    "dark_mode": False,
+    "alert_refused_attempts": True,
+    "buzzer_active": True,
+    "door_open_duration": 5,
+}
 
 # Badges initiaux ajoutes au demarrage (sans ecraser les modifications existantes)
 BADGES_INITIAUX = [
@@ -71,9 +81,20 @@ BADGES_INITIAUX = [
     },
 ]
 
-# Compteur de refus consecutifs pour generer une alerte
-_refus_consecutifs = 0
+# Compteur de refus consecutifs PAR CARTE (uid -> compteur)
+_refus_par_carte = {}
 _mqtt_client: Optional[mqtt.Client] = None
+
+
+def get_settings_dict() -> dict:
+    doc = col_settings.find_one({"_id": "global"})
+    if not doc:
+        col_settings.insert_one(dict(DEFAULT_SETTINGS))
+        doc = dict(DEFAULT_SETTINGS)
+    result = dict(DEFAULT_SETTINGS)
+    result.update(doc)
+    result.pop("_id", None)
+    return result
 
 
 def date_actuelle() -> str:
@@ -174,18 +195,22 @@ def traiter_demande_badge(client_mqtt, data: dict):
     if badge.get("autorise", False) is True:
         autorise = True
         resultat = "ACCEPTE"
-        _refus_consecutifs = 0
+        _refus_par_carte[uid] = 0
     else:
         autorise = False
         resultat = "REFUSE"
-        _refus_consecutifs += 1
-        if _refus_consecutifs >= 3:
-            ajouter_alerte(
-                titre=f"Alerte Intrusion : {_refus_consecutifs} tentatives refusees",
-                description=f"Badge refuse/inconnu scanne a {point_acces} ({lab_zone}).",
-                severity="critical",
-                uid=uid,
-            )
+        count = _refus_par_carte.get(uid, 0) + 1
+        _refus_par_carte[uid] = count
+        settings = get_settings_dict()
+        if count >= 3:
+            if settings.get("alert_refused_attempts", True):
+                ajouter_alerte(
+                    titre=f"Alerte Intrusion : carte refusee {count} fois",
+                    description=f"La carte {uid} a ete refusee {count} fois de suite a {point_acces} ({lab_zone}).",
+                    severity="critical",
+                    uid=uid,
+                )
+            _refus_par_carte[uid] = 0
 
     nom_complet = " ".join(
         p for p in [badge.get("prenom", ""), badge.get("nom", "Inconnu")] if p
@@ -208,12 +233,15 @@ def traiter_demande_badge(client_mqtt, data: dict):
     col_historique.insert_one(doc_historique)
     print(f"[HISTORIQUE] {doc_historique['date']} | {uid} | {resultat} | {nom_complet} | ({lat}, {lng})")
 
-    # Reponse MQTT a l'ESP32
+    # Reponse MQTT a l'ESP32 (inclut les parametres buzzer & duree)
+    settings = get_settings_dict()
     reponse = {
         "uid": uid,
         "autorise": autorise,
         "resultat": resultat,
         "nom": nom_complet,
+        "buzzer_active": settings.get("buzzer_active", True),
+        "duree_ms": int(settings.get("door_open_duration", 5)) * 1000,
     }
     client_mqtt.publish(TOPIC_REPONSE, json.dumps(reponse))
 
@@ -421,16 +449,61 @@ def clear_alertes():
     return {"cleared": True}
 
 
+class SettingsUpdate(BaseModel):
+    push_notifications: Optional[bool] = None
+    dark_mode: Optional[bool] = None
+    alert_refused_attempts: Optional[bool] = None
+    buzzer_active: Optional[bool] = None
+    door_open_duration: Optional[int] = None
+
+
+@app.get("/settings")
+def api_get_settings():
+    """Retourne les parametres actuels du systeme."""
+    return get_settings_dict()
+
+
+@app.put("/settings")
+def api_update_settings(payload: SettingsUpdate):
+    """Met a jour les parametres du systeme dans MongoDB."""
+    updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if updates:
+        col_settings.update_one(
+            {"_id": "global"},
+            {"$set": updates},
+            upsert=True,
+        )
+    return get_settings_dict()
+
+
 @app.post("/porte/{action}")
-def commander_porte(action: str):
-    """Envoie une commande ouvrir/fermer a l'ESP32 via MQTT."""
+def commander_porte(action: str, uid: Optional[str] = None):
+    """Envoie une commande ouvrir/fermer a l'ESP32 via MQTT.
+    Si action == 'ouvrir' et qu'un uid est fourni, refuse (403) si la carte est inconnue ou bloquee.
+    """
     action = action.lower()
     if action not in ("ouvrir", "fermer"):
         raise HTTPException(status_code=400, detail="Action invalide (ouvrir ou fermer)")
 
+    if action == "ouvrir" and uid:
+        uid_norm = normaliser_uid(uid)
+        badge = col_badges.find_one({"uid": uid_norm})
+        if not badge or badge.get("autorise", False) is not True:
+            raise HTTPException(
+                status_code=403,
+                detail="Badge inconnu ou bloque : ouverture refusee",
+            )
+
+    settings = get_settings_dict()
     if _mqtt_client:
         _mqtt_client.publish(
             TOPIC_COMMANDE,
-            json.dumps({"action": action, "date": date_actuelle()}),
+            json.dumps({
+                "action": action,
+                "uid": normaliser_uid(uid) if uid else "",
+                "buzzer_active": settings.get("buzzer_active", True),
+                "duree_ms": int(settings.get("door_open_duration", 5)) * 1000,
+                "date": date_actuelle(),
+            }),
         )
     return {"action": action, "envoye": _mqtt_client is not None}
