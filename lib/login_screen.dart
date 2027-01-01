@@ -128,8 +128,9 @@ class _LoginScreenState extends State<LoginScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.lightGrayBg,
+      backgroundColor: isDark ? const Color(0xFF0F172A) : AppColors.lightGrayBg,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

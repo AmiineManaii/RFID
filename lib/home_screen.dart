@@ -310,29 +310,30 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final activeBadge = _userBadges[_selectedBadgeIndex];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 12,
-        title: const Row(
+        title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            const Icon(
               Icons.nfc_rounded,
               color: AppColors.tealAccent,
               size: 20,
             ),
-            SizedBox(width: 4),
+            const SizedBox(width: 4),
             Text(
               'LabGuard',
               style: TextStyle(
                 fontSize: 16.5,
                 fontWeight: FontWeight.w800,
-                color: AppColors.darkBlue,
+                color: isDark ? Colors.white : AppColors.darkBlue,
                 letterSpacing: -0.3,
               ),
             ),

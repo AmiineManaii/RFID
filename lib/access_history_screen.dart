@@ -346,21 +346,22 @@ class _AccessHistoryScreenState extends State<AccessHistoryScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 16,
         title: Row(
           children: [
-            const Text(
+            Text(
               'Historique',
               style: TextStyle(
                 fontSize: 19,
                 fontWeight: FontWeight.w800,
-                color: AppColors.darkBlue,
+                color: isDark ? Colors.white : AppColors.darkBlue,
                 letterSpacing: -0.3,
               ),
             ),
